@@ -103,6 +103,37 @@ struct PrompterTextView {
         return bottom.isFinite && bottom > 0 ? bottom : nil
     }
 
+    /// Mide el guion entero, pero solo cuando la medida puede haber cambiado.
+    ///
+    /// Medir obliga a maquetarlo entero, y eso cuesta lo que cuesta. La barra de
+    /// progreso observa la posición, así que SwiftUI vuelve a pasar por aquí
+    /// varias veces por segundo: pagar la maquetación en cada pasada dejaba al
+    /// visor perdiendo fotogramas en guiones largos. Y un fotograma perdido se
+    /// recorta a `maxFrameDelta`, o sea que el visor **pierde tiempo de guion**
+    /// y el mando, que maqueta mucho menos, se le va adelantando.
+    ///
+    /// La firma solo se apunta cuando la medida ha salido de verdad: a mitad de
+    /// maquetación TextKit no devuelve nada, y darlo por medido dejaría el
+    /// recorrido clavado en un valor que no era. Mientras tanto vale lo que diga
+    /// el scroll, que se queda corto pero no deja el recorrido en cero.
+    @MainActor
+    func measureIfNeeded(
+        layoutManager: NSTextLayoutManager?,
+        fallback: @autoclosure () -> Double,
+        columnWidth: Double,
+        signature: String,
+        coordinator: Coordinator
+    ) {
+        let measured = "\(signature)|\(Int(columnWidth.rounded()))"
+        guard measured != coordinator.lastMeasuredSignature else { return }
+        guard let travel = Self.fullHeight(of: layoutManager) else {
+            coordinator.engine.measured(travel: fallback())
+            return
+        }
+        coordinator.lastMeasuredSignature = measured
+        coordinator.engine.measured(travel: travel)
+    }
+
     @MainActor
     final class Coordinator {
         let engine: ScriptScrollEngine
@@ -111,6 +142,10 @@ struct PrompterTextView {
         /// pintar en la siguiente pasada.
         var lastPaintedOffset: Double?
         var lastSignature: String = ""
+        /// Con qué medidas se midió por última vez. Medir obliga a maquetar el
+        /// guion entero, así que solo se paga cuando cambia algo que mueve la
+        /// medida: el texto, el cuerpo, el interlineado o el ancho de columna.
+        var lastMeasuredSignature: String = ""
         var viewportHeight: Double = 0
         /// La línea de lectura vigente. La guarda el coordinador porque el
         /// pintado ocurre fuera de SwiftUI, en cada fotograma.
@@ -233,9 +268,13 @@ struct PrompterTextView {
 
             // Maquetar entero antes de que el scroll calcule su tamaño: si no,
             // el recorrido se queda corto y no deja llegar al final del guion.
-            let travel = Self.fullHeight(of: textView.textLayoutManager)
+            measureIfNeeded(
+                layoutManager: textView.textLayoutManager,
+                fallback: textView.contentSize.height,
+                columnWidth: columnWidth,
+                signature: signature,
+                coordinator: coordinator)
             textView.layoutIfNeeded()
-            coordinator.engine.measured(travel: travel ?? textView.contentSize.height)
             // Repintar en el mismo ciclo: si no, un cambio de insets al girar
             // el aparato se ve como un salto.
             coordinator.lastPaintedOffset = nil
@@ -373,7 +412,9 @@ struct PrompterTextView {
             guard width > 0, height > 0 else { return }
 
             let horizontal = width * marginFraction
-            if abs(textView.textContainerInset.width - horizontal) > 0.5 {
+            if abs(textView.textContainerInset.width - horizontal) > 0.5
+                || abs(textView.frame.width - width) > 0.5
+            {
                 textView.textContainerInset = NSSize(width: horizontal, height: 0)
                 textView.frame.size.width = width
             }
@@ -385,8 +426,12 @@ struct PrompterTextView {
                 coordinator.lastPaintedOffset = nil
             }
 
-            let travel = Self.fullHeight(of: textView.textLayoutManager) ?? textView.frame.height
-            coordinator.engine.measured(travel: travel)
+            measureIfNeeded(
+                layoutManager: textView.textLayoutManager,
+                fallback: textView.frame.height,
+                columnWidth: width - horizontal * 2,
+                signature: signature,
+                coordinator: coordinator)
 
             coordinator.lastPaintedOffset = nil
             coordinator.engine.onPaint?(coordinator.engine.position)

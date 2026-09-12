@@ -38,9 +38,22 @@ final class ScriptScrollEngine {
     @ObservationIgnored var onEnd: (() -> Void)?
     /// Al cambiar el recorrido medido, en puntos de esta pantalla.
     @ObservationIgnored var onMeasure: ((Double) -> Void)?
+    /// Cada cuánto toca contarle al resto por dónde vamos. Lo cuelga el visor
+    /// del bucle de fotogramas en vez de montar un temporizador aparte: el
+    /// bucle ya existe y así el informe no se desacompasa de lo que se pinta.
+    ///
+    /// Antes esto colgaba del progreso cuantizado, que avanza un paso por cada
+    /// 1/500 del guion: en un guion de diez minutos eso son más de dos segundos
+    /// entre informes, y mientras tanto nadie corregía al mando.
+    @ObservationIgnored var reportInterval: TimeInterval = .infinity
+    /// A quién avisar en cada plazo. Con nil, este aparato no informa a nadie.
+    @ObservationIgnored var onReport: ((Double) -> Void)?
 
     @ObservationIgnored private var follower = Follower()
     @ObservationIgnored private var lastFrame: TimeInterval?
+    @ObservationIgnored private var lastReportAt: TimeInterval = -.infinity
+    /// Lo último de lo que se informó. Un guion parado no tiene nada que contar.
+    @ObservationIgnored private var lastReportedPosition: Double = .nan
 
     var progress: Double { Double(progressStep) / 500 }
 
@@ -97,6 +110,8 @@ final class ScriptScrollEngine {
 
     /// Separado del reloj para poder probarlo sin pantalla.
     func advance(by delta: TimeInterval) {
+        let stamp = now
+
         if playing, rate > 0, !isGrabbed {
             // Avisar del final también cuando ya se estaba allí: si no, pulsar
             // Reproducir con el guion terminado dejaría `playing` encendido
@@ -115,13 +130,24 @@ final class ScriptScrollEngine {
             rate: rate,
             playing: playing,
             blocked: isGrabbed,
-            now: now
+            now: stamp
         ) {
             position = clamp01(corrected)
         }
 
         paint()
         publishProgress()
+        reportIfDue(at: stamp)
+    }
+
+    private func reportIfDue(at stamp: TimeInterval) {
+        guard let onReport,
+            stamp - lastReportAt >= reportInterval,
+            position != lastReportedPosition
+        else { return }
+        lastReportAt = stamp
+        lastReportedPosition = position
+        onReport(position)
     }
 
     private func paint() {
@@ -174,8 +200,13 @@ struct PositionReporter {
     var reported: Double { lastReported }
 
     /// ¿Esta posición que llega es el eco de la nuestra?
+    ///
+    /// El margen es el de «ya está en su sitio», no el de «merece la pena
+    /// contarlo»: son dos preguntas distintas. El visor las tenía atadas al
+    /// mismo número, el suyo de informar, y con él se tragaba órdenes del mando
+    /// que no eran su eco.
     func isOwnEcho(_ position: Double) -> Bool {
-        abs(position - lastReported) < threshold
+        abs(position - lastReported) < Timing.settled
     }
 
     mutating func forget() {

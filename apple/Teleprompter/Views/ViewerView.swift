@@ -88,7 +88,6 @@ struct ViewerView: View {
             // pista de que algo va mal.
             if status != .online { showChrome(autoHide: false) }
         }
-        .task(id: reportTick) { reportPositionIfDue() }
         .onChange(of: showingSettings) { _, open in
             showChrome(autoHide: open ? false : nil)
         }
@@ -267,6 +266,14 @@ struct ViewerView: View {
             session.update(TeleprompterPatch(playing: false))
         }
 
+        // El informe cuelga del bucle de fotogramas, que es el único reloj que
+        // ya va al ritmo del guion. Colgaba del progreso cuantizado, y ese
+        // avanza un paso por cada 1/500 del guion: en uno de diez minutos eran
+        // dos segundos y medio entre informes, tiempo de sobra para que el
+        // mando se adelantara sin que nadie le dijera nada.
+        engine.reportInterval = Timing.viewerReportInterval
+        engine.onReport = { _ in reportPositionIfDue() }
+
         session.onIncomingPosition = { position in
             // Lo que vuelve es nuestro propio informe: aplicarlo sería seguirse
             // a uno mismo con retraso.
@@ -306,10 +313,6 @@ struct ViewerView: View {
         // La botonera la mueve el cambio de `playing`, venga de este toque o
         // del mando de otro aparato.
     }
-
-    /// Un identificador que cambia cinco veces por segundo, para colgar de él el
-    /// informe de posición sin meter un temporizador a mano.
-    private var reportTick: Int { engine.progressStep / 2 }
 
     private func reportPositionIfDue() {
         // Mientras se está alcanzando la posición de otro no se informa: sería
