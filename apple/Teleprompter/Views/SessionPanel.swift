@@ -246,9 +246,18 @@ struct SessionPanel: View {
             if model.browser.access == .denied {
                 Notice("Sin permiso de red local no se pueden ver otras sesiones. Puedes activarlo en Ajustes o escribir la dirección a mano.")
             } else if model.otherHosts.isEmpty {
-                Text("Ninguna por ahora.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Ink.ink500)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Ninguna por ahora.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Ink.ink500)
+                    // Lo que falla casi siempre son estas tres cosas, y desde
+                    // aquí no hay manera de distinguirlas: el sistema no dice
+                    // que esté filtrando, simplemente no llega nada.
+                    Text("Abre la app en el otro aparato y déjala delante. Tienen que estar en la misma red, y las dos necesitan permiso de red local.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.ink700)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 ForEach(model.otherHosts) { host in
                     Button {

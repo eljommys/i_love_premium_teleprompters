@@ -49,6 +49,19 @@ public final class HostServer {
     /// Puerto donde se sirve la página, si está levantada.
     public var webPort: UInt16? { web?.port }
 
+    /// ¿Está el escucha en pie de verdad?
+    ///
+    /// No vale mirar `status`: en iOS el sistema cierra el servicio al pasar a
+    /// segundo plano, y el aviso de que se ha caído llega —si llega— después de
+    /// que volvamos. Con el estado viejo puesto dábamos por bueno un anuncio que
+    /// ya no existía, y el aparato se quedaba invisible para los demás el resto
+    /// de la sesión. Se le pregunta al escucha, que es quien lo sabe.
+    public var isListening: Bool {
+        guard let listener else { return false }
+        if case .ready = listener.state { return true }
+        return false
+    }
+
     /// Se empieza a buscar aquí para coincidir con la versión de línea de
     /// comandos; si está ocupado se prueba el siguiente.
     public static let defaultFirstPort: UInt16 = 3000

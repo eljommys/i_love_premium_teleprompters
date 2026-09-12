@@ -34,12 +34,14 @@ public final class BonjourBrowser {
 
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private let serviceType: String
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
 
     public init(serviceType: String = PrompterService.type) {
         self.serviceType = serviceType
     }
 
     deinit {
+        retryTask?.cancel()
         MainActor.assumeIsolated { browser?.cancel() }
     }
 
@@ -58,14 +60,30 @@ public final class BonjourBrowser {
                 switch state {
                 case .ready:
                     self.access = .allowed
+                    // Ya está buscando: el reintento que hubiera armado el
+                    // estado de espera sobra.
+                    self.retryTask?.cancel()
+                    self.retryTask = nil
                 case let .waiting(error):
                     // Sin permiso de red local el navegador se queda esperando
                     // para siempre en vez de fallar: hay que mirar el error
                     // para poder decírselo al usuario.
                     self.access = Self.isPolicyDenied(error) ? .denied : .unknown
+                    // Y esperar tampoco es un estado del que se salga solo
+                    // cuando lo que faltaba era la red: si no llega a estar
+                    // listo, se empieza de nuevo.
+                    guard self.access != .denied else { return }
+                    self.restart(afterSeconds: 5)
                 case let .failed(error):
                     self.access = Self.isPolicyDenied(error) ? .denied : .unknown
-                    self.restart()
+                    self.restart(afterSeconds: 2)
+                case .cancelled:
+                    // Lo ha cancelado el sistema, no nosotros: los nuestros no
+                    // llegan aquí porque el manejador se suelta antes. Pasa en
+                    // iOS al volver de segundo plano, y sin esto el aparato se
+                    // queda sin ver a nadie el resto de la sesión.
+                    self.browser = nil
+                    self.restart(afterSeconds: 0.5)
                 default:
                     break
                 }
@@ -82,16 +100,41 @@ public final class BonjourBrowser {
     }
 
     public func stop() {
-        browser?.cancel()
-        browser = nil
+        retryTask?.cancel()
+        retryTask = nil
+        tearDown()
         hosts = []
     }
 
-    private func restart() {
+    /// Vuelve a buscar desde cero.
+    ///
+    /// Hace falta al volver del segundo plano: el sistema puede haber cancelado
+    /// el navegador mientras tanto, y `start()` no lo nota porque ve que ya hay
+    /// uno puesto. La lista de antes se conserva hasta que lleguen resultados
+    /// nuevos, para que no parpadee.
+    public func refresh() {
+        retryTask?.cancel()
+        retryTask = nil
+        tearDown()
+        start()
+    }
+
+    /// Suelta el navegador SIN que su cancelación se nos vuelva a contar: el
+    /// manejador de estado se quita antes, así el `.cancelled` que llega es
+    /// siempre del sistema y no nuestro.
+    private func tearDown() {
+        browser?.stateUpdateHandler = nil
+        browser?.browseResultsChangedHandler = nil
         browser?.cancel()
         browser = nil
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+    }
+
+    private func restart(afterSeconds delay: Double) {
+        tearDown()
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
             self?.start()
         }
     }

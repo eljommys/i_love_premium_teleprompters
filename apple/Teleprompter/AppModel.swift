@@ -84,7 +84,9 @@ final class AppModel {
     /// aparato ve su propio anuncio en la red, y ofrecerle unirse a sí mismo
     /// sería absurdo.
     var otherHosts: [DiscoveredHost] {
-        guard let mine = hostServer.advertisedName else { return browser.hosts }
+        // Si el anuncio todavía no ha dicho con qué nombre salió, vale el que
+        // pedimos: es el mismo salvo que Bonjour haya tenido que desempatar.
+        let mine = hostServer.advertisedName ?? deviceName
         return browser.hosts.filter { $0.name != mine }
     }
 
@@ -368,13 +370,13 @@ final class AppModel {
             // Al volver del segundo plano la red suele estar lista antes de que
             // venza el reintento.
             joinedSession?.reconnectNow()
-        } else if case .running = hostServer.status {
-            // Nada que hacer: seguía escuchando.
-        } else {
+        } else if !hostServer.isListening {
             // En iOS el sistema cierra el servicio al pasar a segundo plano.
             hostServer.restart()
         }
-        browser.start()
+        // Y lo mismo con la búsqueda: se empieza de nuevo en vez de dar por
+        // hecho que el navegador de antes sigue vivo.
+        browser.refresh()
     }
 
     func willResignActive() {
