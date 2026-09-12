@@ -13,6 +13,9 @@ struct ScriptScrollView: View {
     var readLine: Double = Geometry.defaultReadLine
     var readStyle: ReadStyle = .default
     var showsReadingLine = true
+    /// Qué hacer con la rueda del Mac: cuántos puntos y si el gesto terminó.
+    /// Sin esto la rueda se traga y ya está, que es lo que quiere el visor.
+    var onScrollWheel: ((Double, Bool) -> Void)?
 
     var body: some View {
         GeometryReader { geometry in
@@ -24,7 +27,8 @@ struct ScriptScrollView: View {
                     marginFraction: marginFraction,
                     engine: engine,
                     viewportSize: geometry.size,
-                    readLine: readLine
+                    readLine: readLine,
+                    onScrollWheel: onScrollWheel
                 )
 
                 if showsReadingLine {

@@ -78,7 +78,8 @@ struct RemoteView: View {
                     marginFraction: 0.06,
                     engine: engine,
                     readLine: state.readLine,
-                    readStyle: state.readStyle
+                    readStyle: state.readStyle,
+                    onScrollWheel: scrollBy
                 )
                 // Difuminar los bordes deja claro dónde está la línea de
                 // lectura sin tener que dibujar nada más.
@@ -151,6 +152,29 @@ struct RemoteView: View {
                 // posición anterior y aplicarlos daría un salto atrás.
                 engine.hold()
             }
+    }
+
+    /// La rueda del Mac hace lo mismo que el dedo: mueve el papel y lo sujeta.
+    ///
+    /// En el iPhone y el iPad no llega nunca; allí el gesto es el arrastre. En
+    /// el Mac no es un adorno: es la única forma de desplazar el guion con dos
+    /// dedos, y tiene que salir de aquí. Dejársela a AppKit arrancaba su propio
+    /// desplazamiento, que lleva la cuenta del origen aparte, y al sincronizarla
+    /// con la nuestra mataba la aplicación con «Invalid view geometry».
+    private func scrollBy(_ points: Double, ended: Bool) {
+        guard !isDragging else { return }
+        let travel = engine.travel
+        guard travel > 0 else { return }
+
+        // Sujetar el papel para el papel, igual que al arrastrar.
+        if state.playing { session.update(TeleprompterPatch(playing: false)) }
+
+        let target = min(1, max(0, engine.position - points / travel))
+        engine.setPosition(target)
+        publish(target, force: ended)
+        // Y silencio un momento: los informes que aún viajaban traen la posición
+        // anterior y aplicarlos daría un salto atrás.
+        engine.hold()
     }
 
     // -------------------------------------------------------------- botones

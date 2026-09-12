@@ -37,6 +37,11 @@ struct PrompterTextView {
     let viewportSize: CGSize
     /// Dónde cae la línea de lectura, en fracción del alto del hueco.
     var readLine: Double = Geometry.defaultReadLine
+    /// Qué hacer con la rueda: cuántos puntos ha girado y si el gesto terminó.
+    ///
+    /// Solo el Mac la produce. En el iPhone y el iPad el guion se mueve con el
+    /// dedo, y ese gesto lo interpreta la vista de encima.
+    var onScrollWheel: ((Double, Bool) -> Void)?
 
     /// Atributos del guion. Se reconstruyen solo cuando cambia alguno de los
     /// valores discretos, nunca por fotograma.
@@ -253,13 +258,56 @@ struct PrompterTextView {
     /// coordenadas de scroll es un origen negativo.
     final class UnconstrainedClipView: NSClipView {
         override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
-            proposedBounds
+            // Lo único que sí se rechaza es una geometría que no sea finita:
+            // AppKit no la valida, mata el proceso con «Invalid view geometry».
+            // Ese fotograma se queda como estaba y no pasa nada.
+            guard proposedBounds.origin.x.isFinite, proposedBounds.origin.y.isFinite,
+                proposedBounds.size.width.isFinite, proposedBounds.size.height.isFinite
+            else { return bounds }
+            return proposedBounds
+        }
+    }
+
+    /// Un scroll que solo se mueve cuando lo movemos nosotros.
+    ///
+    /// El guion lo coloca el motor, fotograma a fotograma, poniendo el origen
+    /// del clip a mano. Si además AppKit atiende la rueda, arranca su propio
+    /// desplazamiento: lleva la cuenta del origen por su cuenta, en otro hilo, y
+    /// la sincroniza después. Esa cuenta y la nuestra no son la misma, y al
+    /// juntarlas AppKit acababa calculando un origen NaN y matando la
+    /// aplicación con «Invalid view geometry: y is NaN». Pasaba en el mando del
+    /// Mac, que es donde se desplaza con dos dedos.
+    ///
+    /// La rueda no se pierde: sale por `onScrollWheel` y quien quiera la
+    /// convierte en posición, igual que el arrastre convierte el dedo.
+    final class ManualScrollView: NSScrollView {
+        /// Cuánto se ha movido la rueda, en puntos, y si el gesto ha terminado.
+        var onScrollWheel: ((Double, Bool) -> Void)?
+
+        /// Lo que avanza una muesca de rueda de ratón, que no mide en puntos
+        /// sino en renglones. Con trackpad los deltas ya vienen en puntos.
+        private static let pointsPerNotch: Double = 24
+
+        override func scrollWheel(with event: NSEvent) {
+            // Sin `super`: dejárselo a AppKit es justo lo que no se puede hacer.
+            let points =
+                event.hasPreciseScrollingDeltas
+                ? Double(event.scrollingDeltaY)
+                : Double(event.scrollingDeltaY) * Self.pointsPerNotch
+            // Una muesca de rueda es un gesto entero en sí misma; un arrastre de
+            // dos dedos avisa de su final, con inercia o sin ella.
+            let isGesture = event.phase != [] || event.momentumPhase != []
+            let ended =
+                !isGesture
+                || event.phase == .ended || event.phase == .cancelled
+                || event.momentumPhase == .ended || event.momentumPhase == .cancelled
+            onScrollWheel?(points, ended)
         }
     }
 
     extension PrompterTextView: NSViewRepresentable {
-        func makeNSView(context: Context) -> NSScrollView {
-            let scrollView = NSScrollView()
+        func makeNSView(context: Context) -> ManualScrollView {
+            let scrollView = ManualScrollView()
             scrollView.contentView = UnconstrainedClipView()
             scrollView.drawsBackground = false
             scrollView.hasVerticalScroller = false
@@ -308,9 +356,11 @@ struct PrompterTextView {
             return scrollView
         }
 
-        func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        func updateNSView(_ scrollView: ManualScrollView, context: Context) {
             guard let textView = scrollView.documentView as? NSTextView else { return }
             let coordinator = context.coordinator
+
+            scrollView.onScrollWheel = onScrollWheel
 
             let signature = "\(text.count)|\(fontSize)|\(lineHeight)|\(text.hashValue)"
             if signature != coordinator.lastSignature {
@@ -342,7 +392,7 @@ struct PrompterTextView {
             coordinator.engine.onPaint?(coordinator.engine.position)
         }
 
-        static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        static func dismantleNSView(_ scrollView: ManualScrollView, coordinator: Coordinator) {
             coordinator.stop()
         }
     }
