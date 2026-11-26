@@ -40,6 +40,14 @@ public struct Follower: Sendable, Equatable {
         holdUntil = now + duration
     }
 
+    /// Traslada el objetivo pendiente a otra escala sin perderlo. Hace falta
+    /// cuando la pantalla vuelve a maquetar el guion: el objetivo es una
+    /// fracción del recorrido viejo y, sin trasladarlo, apuntaría a otro sitio
+    /// del texto.
+    public mutating func remap(_ transform: (Double) -> Double) {
+        if let current = target { target = transform(current) }
+    }
+
     /// ¿Está alcanzando una posición pedida por otro aparato?
     public var isBusy: Bool { target != nil }
 

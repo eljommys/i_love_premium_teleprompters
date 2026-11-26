@@ -88,19 +88,45 @@ struct PrompterTextView {
     /// Recorrer los fragmentos con `ensuresLayout` obliga a maquetarlo entero y
     /// da el fondo de verdad. Es una pasada completa, pero solo se paga al
     /// cambiar el texto, el cuerpo de letra, el interlineado o los márgenes.
+    ///
+    /// En la misma pasada se apunta qué caracteres lleva cada renglón y a qué
+    /// altura cae: es lo que permite contar la posición en fracción del texto,
+    /// que significa lo mismo en todas las pantallas, en vez de en fracción de
+    /// una altura que cada una tiene distinta.
     @MainActor
-    static func fullHeight(of layoutManager: NSTextLayoutManager?) -> Double? {
+    static func fullLayout(of layoutManager: NSTextLayoutManager?, length: Int)
+        -> (travel: Double, anchors: TextAnchors)?
+    {
         guard let layoutManager else { return nil }
+        let documentStart = layoutManager.documentRange.location
         var bottom: CGFloat = 0
+        var lines: [LaidOutLine] = []
         layoutManager.enumerateTextLayoutFragments(
-            from: layoutManager.documentRange.location,
+            from: documentStart,
             options: [.ensuresLayout, .ensuresExtraLineFragment]
         ) { fragment in
-            bottom = max(bottom, fragment.layoutFragmentFrame.maxY)
+            let frame = fragment.layoutFragmentFrame
+            bottom = max(bottom, frame.maxY)
+            // Los caracteres de cada renglón vienen contados desde el principio
+            // de su párrafo; el párrafo, desde el principio del guion.
+            let paragraph = layoutManager.offset(
+                from: documentStart, to: fragment.rangeInElement.location)
+            for line in fragment.textLineFragments {
+                let bounds = line.typographicBounds
+                let range = line.characterRange
+                lines.append(
+                    LaidOutLine(
+                        top: Double(frame.minY + bounds.minY),
+                        bottom: Double(frame.minY + bounds.maxY),
+                        start: paragraph + range.location,
+                        end: paragraph + range.location + range.length))
+            }
             return true
         }
         // Solo vale una medida real: mitad de maquetación puede dar infinito.
-        return bottom.isFinite && bottom > 0 ? bottom : nil
+        guard bottom.isFinite, bottom > 0 else { return nil }
+        let travel = Double(bottom)
+        return (travel, TextAnchors(lines: lines, travel: travel, length: length))
     }
 
     /// Mide el guion entero, pero solo cuando la medida puede haber cambiado.
@@ -126,12 +152,12 @@ struct PrompterTextView {
     ) {
         let measured = "\(signature)|\(Int(columnWidth.rounded()))"
         guard measured != coordinator.lastMeasuredSignature else { return }
-        guard let travel = Self.fullHeight(of: layoutManager) else {
+        guard let layout = Self.fullLayout(of: layoutManager, length: text.utf16.count) else {
             coordinator.engine.measured(travel: fallback())
             return
         }
         coordinator.lastMeasuredSignature = measured
-        coordinator.engine.measured(travel: travel)
+        coordinator.engine.measured(travel: layout.travel, anchors: layout.anchors)
     }
 
     @MainActor

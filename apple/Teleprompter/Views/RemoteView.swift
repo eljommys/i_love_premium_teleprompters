@@ -133,7 +133,9 @@ struct RemoteView: View {
                 let delta = (value.translation.height - anchorTranslation) / travel
                 let target = min(1, max(0, anchorPosition - delta))
                 engine.setPosition(target)
-                publish(target)
+                // El dedo mueve la altura de ESTA pantalla; a los demás se les
+                // dice qué parte del texto ha quedado en la línea de lectura.
+                publish(engine.sharedPosition)
             }
             .onEnded { _ in
                 defer {
@@ -147,7 +149,7 @@ struct RemoteView: View {
                     return
                 }
 
-                publish(engine.position, force: true)
+                publish(engine.sharedPosition, force: true)
                 // Y silencio un momento: los informes que aún viajaban traen la
                 // posición anterior y aplicarlos daría un salto atrás.
                 engine.hold()
@@ -171,7 +173,7 @@ struct RemoteView: View {
 
         let target = min(1, max(0, engine.position - points / travel))
         engine.setPosition(target)
-        publish(target, force: ended)
+        publish(engine.sharedPosition, force: ended)
         // Y silencio un momento: los informes que aún viajaban traen la posición
         // anterior y aplicarlos daría un salto atrás.
         engine.hold()
@@ -229,7 +231,7 @@ struct RemoteView: View {
         guard isActive else { return }
 
         engine.playing = state.playing
-        engine.setPosition(session.livePosition)
+        engine.setSharedPosition(session.livePosition)
         refreshRate()
 
         // El mando no publica su medida: su pantalla no es el cristal, y el
@@ -243,7 +245,7 @@ struct RemoteView: View {
 
         session.onIncomingPosition = { position in
             guard !isDragging, !reporter.isOwnEcho(position) else { return }
-            engine.aim(position)
+            engine.aimShared(position)
         }
     }
 
@@ -274,7 +276,7 @@ struct RemoteView: View {
         guard delta > 0 else { return }
         let target = min(1, max(0, engine.position + delta))
         engine.setPosition(target)
-        publish(target, force: true)
+        publish(engine.sharedPosition, force: true)
         engine.hold()
     }
 

@@ -337,11 +337,13 @@ function connect(){
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m.type === "state"){
       authed = true; $("gate").classList.add("hide");
-      Object.assign(state, m.state); adopt(m.state.position); refreshAll();
+      // El texto primero: la posición que llega es un sitio del texto, y para
+      // traducirla a esta pantalla hay que haberlo maquetado.
+      Object.assign(state, m.state); refreshAll(); adopt(m.state.position);
     } else if (m.type === "patch"){
       Object.assign(state, m.patch);
-      if (m.patch.position !== undefined) aim(m.patch.position);
       refreshAll();
+      if (m.patch.position !== undefined) aim(m.patch.position);
     } else if (m.type === "error"){
       // El anfitrión nos echa. En el protocolo esto viaja como «error» con la
       // razón dentro, no como «rejected»: los nombres son los del servidor.
@@ -374,6 +376,55 @@ function setStatus(cls, text){ $("dot").className = "dot " + cls; $("status").te
 // exactamente la altura del texto y la posición significa lo mismo en todas
 // las pantallas.
 let pos = 0, travel = {}, target = null, holdUntil = 0, dragging = false;
+// `pos` es fracción del recorrido de ESTA pantalla, que es en lo que avanza el
+// guion y se mueve el dedo. Lo que viaja es otra cosa: qué carácter del guion
+// está en la línea de lectura, en fracción del texto. La altura no vale para
+// compartir porque cada pantalla parte las líneas a su manera, y el 50 % de la
+// altura del móvil no es la misma palabra que el 50 % del iPad. Igual que
+// `TextAnchors` en la app.
+let anchors = {}, paragraphs = [], rendered = {};
+const IDENTITY = {x:[0,1], y:[0,1]};
+function interpolate(v, xs, ys){
+  if (!Number.isFinite(v)) return 0;
+  const x = clamp01(v);
+  let lo = 0, hi = xs.length - 1;
+  while (lo < hi){ const mid = (lo + hi) >> 1; if (xs[mid] < x) lo = mid + 1; else hi = mid; }
+  if (lo === 0) return ys[0];
+  const span = xs[lo] - xs[lo-1];
+  if (span <= 0) return ys[lo];
+  return ys[lo-1] + (ys[lo] - ys[lo-1]) * (x - xs[lo-1]) / span;
+}
+const mapOf = k => anchors[k] || IDENTITY;
+const toShared = (p, k = stageOf()) => interpolate(p, mapOf(k).x, mapOf(k).y);
+const toLocal = (s, k = stageOf()) => interpolate(s, mapOf(k).y, mapOf(k).x);
+const sharedPos = () => toShared(pos);
+// Párrafo a párrafo, porque el navegador no cuenta renglones: dentro de cada
+// uno se reparte lineal. La app afina más, renglón a renglón, y la diferencia
+// no pasa de un renglón.
+function buildAnchors(script, T){
+  const N = state.text.length, kids = script.children;
+  if (!(T > 0) || N === 0 || kids.length !== paragraphs.length || !kids.length) return IDENTITY;
+  const base = kids[0].offsetTop, xs = [0], ys = [0];
+  const push = (x, y) => {
+    xs.push(Math.min(1, Math.max(xs[xs.length-1], x / T)));
+    ys.push(Math.min(1, Math.max(ys[ys.length-1], y / N)));
+  };
+  let start = 0;
+  for (let i = 0; i < kids.length; i++){
+    const len = paragraphs[i].length + (i < kids.length - 1 ? 1 : 0);
+    const top = kids[i].offsetTop - base;
+    push(top, start); push(top + kids[i].offsetHeight, start + len);
+    start += len;
+  }
+  // Lo que quede por debajo del último carácter se le da al último renglón con
+  // texto: si no, la posición 1 de otro aparato no llegaría al final aquí.
+  const end = ys.findIndex(y => y >= 1);
+  if (end >= 0){ xs.length = ys.length = end + 1; xs[end] = 1; }
+  else { xs.push(1); ys.push(1); }
+  return {x: xs, y: ys};
+}
+const sameMap = (a, b) => a && b && a.x.length === b.x.length &&
+  a.x.every((v, i) => v === b.x[i] && a.y[i] === b.y[i]);
 let lastReported = null, lastPublished = null, lastReportAt = 0, lastPublishAt = 0;
 
 function stageOf(){ return mode === "remote" ? "r" : "v"; }
@@ -385,6 +436,19 @@ function measure(){
     script.style.paddingTop = (h * state.readLine) + "px";
     script.style.paddingBottom = (h * (1 - state.readLine)) + "px";
     travel[k] = Math.max(0, script.scrollHeight - h);
+    const next = buildAnchors(script, travel[k]);
+    const prev = mapOf(k);
+    if (!sameMap(prev, next)){
+      // Otra maquetación —otra letra, otro ancho, otro texto—: se conserva el
+      // sitio del texto, no la fracción de altura.
+      if (k === stageOf()){
+        const keep = interpolate(pos, prev.x, prev.y);
+        const keepTarget = target === null ? null : interpolate(target, prev.x, prev.y);
+        anchors[k] = next;
+        pos = toLocal(keep, k);
+        if (keepTarget !== null) target = toLocal(keepTarget, k);
+      } else anchors[k] = next;
+    }
   }
   // Solo el visor mide para todos: el mando tiene otra letra y otro tamaño.
   if (mode === "prompter" && travel.v && Math.abs(travel.v - state.docHeight) > 1){
@@ -395,9 +459,10 @@ function rate(){
   const px = (state.speed / 100) * state.fontSize * 4;
   return state.docHeight > 0 ? px / state.docHeight : 0;
 }
-function aim(t){ target = t; }
+// Lo que llega de la red es un sitio del texto: se traduce a esta pantalla.
+function aim(t){ target = toLocal(t); }
 function hold(){ target = null; holdUntil = performance.now() + HOLD_MS; }
-function adopt(p){ pos = clamp01(p); target = null; }
+function adopt(p){ pos = toLocal(p); target = null; }
 
 let last = performance.now();
 function frame(now){
@@ -423,7 +488,7 @@ function frame(now){
   if (mode === "prompter" && target === null && !dragging &&
       now - lastReportAt > VIEWER_REPORT &&
       (lastReported === null || Math.abs(pos - lastReported) >= VIEWER_MIN_MOVE)){
-    lastReported = pos; lastReportAt = now; update({position: pos});
+    lastReported = pos; lastReportAt = now; update({position: sharedPos()});
   }
   requestAnimationFrame(frame);
 }
@@ -443,7 +508,17 @@ function refreshAll(){ refreshScript(); refreshMark(); refreshControls(); measur
 function refreshScript(){
   for (const k of ["v","r"]){
     const script = $("script-"+k), stage = $("stage-"+k);
-    script.textContent = state.text;
+    // Un bloque por párrafo, para poder medir dónde cae cada uno. El vacío
+    // lleva un espacio de anchura cero, o no ocuparía su renglón.
+    if (rendered[k] !== state.text){
+      rendered[k] = state.text;
+      paragraphs = state.text.split("\n");
+      script.replaceChildren(...(state.text ? paragraphs : []).map(t => {
+        const el = document.createElement("div");
+        el.textContent = t || "\u200b";
+        return el;
+      }));
+    }
     const size = k === "v" ? state.fontSize : localSize;
     script.style.fontSize = size + "px";
     script.style.lineHeight = state.lineHeight;
@@ -521,14 +596,14 @@ function bindStage(k){
     pos = clamp01(anchor - (e.clientY - startY) / t);
     const now = performance.now();
     if (now - lastPublishAt > REMOTE_PUBLISH){
-      lastPublishAt = now; lastPublished = pos; update({position: pos});
+      lastPublishAt = now; lastPublished = pos; update({position: sharedPos()});
     }
   });
 
   const end = e => {
     if (e.pointerId !== id) return;
     stage.releasePointerCapture(id); id = null;
-    if (moved){ dragging = false; hold(); update({position: pos}); }
+    if (moved){ dragging = false; hold(); update({position: sharedPos()}); }
     else update({playing: !state.playing});
   };
   stage.addEventListener("pointerup", end);
@@ -537,12 +612,15 @@ function bindStage(k){
 
 // ------------------------------------------------------------- arranque
 function setMode(m){
+  // Cada panel tiene su maquetación: al cambiar se conserva el sitio del texto.
+  const keep = sharedPos();
   mode = m;
   document.querySelectorAll(".panel").forEach(p => p.classList.remove("on"));
   $("p-"+m).classList.add("on");
   document.querySelectorAll("#modes button").forEach(b =>
     b.setAttribute("aria-selected", String(b.dataset.mode === m)));
   send({type:"hello", role:m, code});
+  pos = toLocal(keep); target = null;
   requestAnimationFrame(() => { measure(); paint(); });
 }
 
@@ -554,7 +632,7 @@ $("back5").addEventListener("click", () => jump(-JUMP_SECONDS));
 $("fwd5").addEventListener("click", () => jump(JUMP_SECONDS));
 function jump(seconds){
   const r = rate(); if (r <= 0) return;
-  pos = clamp01(pos + r * seconds); hold(); update({position: pos});
+  pos = clamp01(pos + r * seconds); hold(); update({position: sharedPos()});
 }
 
 let textTimer = null;

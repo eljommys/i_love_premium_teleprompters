@@ -29,7 +29,10 @@ public struct TeleprompterState: Codable, Equatable, Sendable {
     public var mirrorH: Bool
     /// Espejo vertical.
     public var mirrorV: Bool
-    /// Posición de scroll normalizada 0..1.
+    /// Por dónde va la lectura, en fracción del **texto** (0..1): qué carácter
+    /// del guion está en la línea de lectura. No es una fracción de altura,
+    /// porque cada pantalla parte las líneas a su manera y la misma altura cae
+    /// en palabras distintas. Ver `TextAnchors`.
     public var position: Double
     /// Dónde cae la línea de lectura, en fracción del alto del hueco.
     public var readLine: Double

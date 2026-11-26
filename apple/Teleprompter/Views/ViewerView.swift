@@ -247,7 +247,7 @@ struct ViewerView: View {
         guard isActive else { return }
 
         engine.playing = state.playing
-        engine.setPosition(session.livePosition)
+        engine.setSharedPosition(session.livePosition)
         refreshRate()
 
         engine.onMeasure = { travel in
@@ -278,7 +278,7 @@ struct ViewerView: View {
             // Lo que vuelve es nuestro propio informe: aplicarlo sería seguirse
             // a uno mismo con retraso.
             guard !reporter.isOwnEcho(position) else { return }
-            engine.aim(position)
+            engine.aimShared(position)
         }
 
         showChrome()
@@ -291,7 +291,7 @@ struct ViewerView: View {
     private func republishAuthority() {
         var patch = TeleprompterPatch()
         if engine.travel > 0 { patch.docHeight = engine.travel }
-        patch.position = engine.position
+        patch.position = engine.sharedPosition
         session.update(patch)
         refreshRate()
     }
@@ -318,7 +318,8 @@ struct ViewerView: View {
         // Mientras se está alcanzando la posición de otro no se informa: sería
         // devolverle su propio mensaje y estorbar.
         guard isActive, !engine.isFollowing else { return }
-        let position = engine.position
+        // Lo que viaja es el sitio del texto, no la altura de esta pantalla.
+        let position = engine.sharedPosition
         guard reporter.shouldReport(position, now: ProcessInfo.processInfo.systemUptime) else {
             return
         }

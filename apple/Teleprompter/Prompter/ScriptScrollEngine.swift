@@ -25,6 +25,9 @@ final class ScriptScrollEngine {
     @ObservationIgnored private(set) var position: Double = 0
     /// Recorrido en puntos de ESTA pantalla. Convierte dedo en fracción.
     @ObservationIgnored private(set) var travel: Double = 0
+    /// Cómo se traduce la posición de esta pantalla a la del guion, que es la
+    /// que viaja. Neutra hasta que la vista de texto mide.
+    @ObservationIgnored private(set) var anchors: TextAnchors = .identity
 
     @ObservationIgnored var playing = false
     /// Avance en fracción de guion por segundo. 0 = no avanzar solo.
@@ -82,6 +85,27 @@ final class ScriptScrollEngine {
 
     var isFollowing: Bool { follower.isBusy }
 
+    // ------------------------------------------- posición en el guion
+
+    /// Por dónde va esta pantalla, dicho en fracción del texto: lo que se
+    /// cuenta a los demás aparatos.
+    ///
+    /// `position` es fracción de la altura de ESTA pantalla, y la altura no
+    /// significa lo mismo en un móvil que en un iPad: cada uno parte las líneas
+    /// a su manera. Mandar la altura era mandar un desplazamiento, y el otro
+    /// lo aplicaba a otra maquetación.
+    var sharedPosition: Double { anchors.shared(fromLocal: position) }
+
+    /// Coloca una posición del guion que llega de fuera, sin seguimiento.
+    func setSharedPosition(_ value: Double) {
+        setPosition(anchors.local(fromShared: clamp01(value)))
+    }
+
+    /// Fija como objetivo una posición del guion que llega de otro aparato.
+    func aimShared(_ target: Double) {
+        aim(anchors.local(fromShared: clamp01(target)))
+    }
+
     // ------------------------------------------------------------ medida
 
     /// La vista de texto avisa de cuánto ocupa el guion en esta pantalla.
@@ -90,10 +114,22 @@ final class ScriptScrollEngine {
     /// maquetación TextKit puede devolver un infinito, y de ahí sale un NaN
     /// —`0 × ∞`— que acaba en el origen del scroll: AppKit no valida esa
     /// geometría y mata la aplicación.
-    func measured(travel value: Double) {
+    ///
+    /// Con la medida llega la maquetación, renglón a renglón. Si cambia —otra
+    /// letra, otro ancho, otro texto— se conserva el sitio **del texto** y no la
+    /// fracción de altura: al agrandar la letra la palabra que se estaba leyendo
+    /// se queda en la línea de lectura.
+    func measured(travel value: Double, anchors newAnchors: TextAnchors = .identity) {
         guard value.isFinite else { return }
         let changed = abs(value - travel) > 1
         travel = max(0, value)
+        if newAnchors != anchors {
+            let old = anchors
+            let keep = old.shared(fromLocal: position)
+            anchors = newAnchors
+            position = clamp01(newAnchors.local(fromShared: keep))
+            follower.remap { newAnchors.local(fromShared: old.shared(fromLocal: $0)) }
+        }
         paint()
         // Las medidas llegan de más al redimensionar; solo se avisa de las
         // que cambian algo.
@@ -147,7 +183,7 @@ final class ScriptScrollEngine {
         else { return }
         lastReportAt = stamp
         lastReportedPosition = position
-        onReport(position)
+        onReport(sharedPosition)
     }
 
     private func paint() {
