@@ -46,7 +46,11 @@ struct RootView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.5), value: model.showsModeSwitcher)
+            // Vuelve con calma, pero se va de golpe: al darle a reproducir en
+            // el visor no puede quedarse fundiéndose encima del guion.
+            .animation(
+                model.showsModeSwitcher ? .easeInOut(duration: 0.5) : nil,
+                value: model.showsModeSwitcher)
     }
 
     @ViewBuilder

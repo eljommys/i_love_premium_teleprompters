@@ -63,7 +63,10 @@ struct ViewerView: View {
         .accessibilityLabel(Text("Guion"))
         .accessibilityValue(Text(state.playing ? "En marcha" : "En pausa"))
         .accessibilityHint(Text("Pulsa dos veces para reproducir o pausar"))
-        .animation(.easeInOut(duration: 0.5), value: chromeVisible)
+        // Aparecer, con calma; irse, de golpe. Las bandas oscuras de la
+        // botonera tapan guion: si se quedan fundiéndose mientras el texto ya
+        // corre, lo primero que se lee en la toma sale a medio tapar.
+        .animation(chromeVisible ? .easeInOut(duration: 0.5) : nil, value: chromeVisible)
         .onAppear { attach() }
         .onChange(of: model.mode) { _, _ in attach() }
         .onChange(of: model.reassertToken) { _, _ in
@@ -76,9 +79,14 @@ struct ViewerView: View {
         }
         .onChange(of: state.playing) { _, playing in
             engine.playing = playing
-            // Al parar reaparece todo; al arrancar se va sola a los pocos
-            // segundos.
-            showChrome()
+            // Al parar reaparece todo. Al arrancar se va en el acto, sin
+            // esperar ni fundirse: el guion empieza a correr ya, y las bandas
+            // de arriba y abajo le tapan justo lo primero que hay que leer.
+            if playing {
+                hideChromeNow()
+            } else {
+                showChrome()
+            }
         }
         .onChange(of: state.speed) { _, _ in refreshRate() }
         .onChange(of: state.fontSize) { _, _ in refreshRate() }
@@ -341,6 +349,26 @@ struct ViewerView: View {
         chromeTask = Task {
             try? await Task.sleep(for: .seconds(Timing.chromeAutoHide))
             guard !Task.isCancelled else { return }
+            hideChromeNow()
+        }
+    }
+
+    /// Esconde la botonera, sus bandas y el selector de modo en este mismo
+    /// fotograma.
+    ///
+    /// Si hay una hoja de ajustes abierta o se ha perdido la conexión, se queda:
+    /// lo primero es para no quitarle el suelo a quien está ajustando, y lo
+    /// segundo porque la botonera es la única pista de que algo va mal.
+    private func hideChromeNow() {
+        chromeTask?.cancel()
+        chromeTask = nil
+        guard !showingSettings, session.connection == .online else {
+            showChrome(autoHide: false)
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
             model.viewerChromeVisible = false
         }
     }
