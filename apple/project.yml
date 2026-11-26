@@ -42,8 +42,8 @@ targets:
         # La Mac App Store rechaza el paquete sin esto (error 90242). Es la
         # categoría en forma de UTI, y tiene que cuadrar con la de la ficha.
         LSApplicationCategoryType: public.app-category.video
-        CFBundleShortVersionString: "1.0.1"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "5"
         # Sin este tipo declarado, NWBrowser no encuentra nada y encima no
         # avisa: se queda buscando en silencio para siempre.
         NSBonjourServices:
@@ -79,8 +79,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rackslabs.teleprompter
         PRODUCT_NAME: Universal Teleprompter
-        MARKETING_VERSION: "1.0.1"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "5"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
         DEVELOPMENT_ASSET_PATHS: ""
